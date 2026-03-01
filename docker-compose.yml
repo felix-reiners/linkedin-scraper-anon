@@ -1,0 +1,18 @@
+services:
+  linkedin-scraper-anon:
+    image: ghcr.io/felix-reiners/linkedin-scraper-anon:master
+    container_name: linkedin-scraper-anon
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    environment:
+      - TZ=Europe/Berlin
+    networks:
+      - n8n-net
+
+networks:
+  n8n-net:
+    external: true
