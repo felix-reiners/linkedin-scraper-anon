@@ -1,0 +1,14 @@
+.git
+__pycache__
+*.pyc
+.pytest_cache
+venv/
+.env
+data/
+logs/
+tests/
+.DS_Store
+.gitignore
+pyproject.toml
+run.sh
+README.md
