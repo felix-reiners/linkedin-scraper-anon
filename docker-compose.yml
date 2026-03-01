@@ -15,4 +15,5 @@ services:
 
 networks:
   n8n-net:
+    name: n8n_n8n-net
     external: true
