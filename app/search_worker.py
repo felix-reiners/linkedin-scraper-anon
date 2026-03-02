@@ -142,6 +142,9 @@ class SearchWorker:
             logger.error(f"Search {search_id} failed: {e}")
             self.db.update_search_status(search_id, "failed")
             raise
+        finally:
+            # Close the shared context so the next search gets a fresh consent session
+            await self.navigator.close_context()
 
     async def _send_webhook(self, webhook_url: str, result: JobResult) -> bool:
         """Send result to webhook. No retries on timeout since POST is not idempotent."""
