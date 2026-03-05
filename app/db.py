@@ -1,10 +1,13 @@
 # app/db.py
 import json
+import logging
 import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -35,6 +38,7 @@ class SearchJob:
     keywords: list[str]
     location: str
     webhook_url: str
+    profile_id: str
     date_posted: str
     job_type: str
     experience_level: str
@@ -98,21 +102,58 @@ class Database:
             );
 
             CREATE TABLE IF NOT EXISTS seen_urls (
-                url TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
                 search_id TEXT NOT NULL,
-                discovered_at TEXT NOT NULL
+                discovered_at TEXT NOT NULL,
+                PRIMARY KEY (url, profile_id)
             );
 
             CREATE INDEX IF NOT EXISTS idx_seen_urls_discovered ON seen_urls(discovered_at);
         """)
         self.conn.commit()
 
-        # Migrations: add columns to existing tables
+        # Migrations
+        self._run_migrations()
+
+    def _run_migrations(self):
+        """Run schema migrations for existing databases."""
+        # Add max_pages to searches if missing
         try:
             self.conn.execute("ALTER TABLE searches ADD COLUMN max_pages INTEGER NOT NULL DEFAULT 5")
             self.conn.commit()
         except Exception:
-            pass  # Column already exists
+            pass
+
+        # Add profile_id to searches if missing
+        try:
+            self.conn.execute("ALTER TABLE searches ADD COLUMN profile_id TEXT NOT NULL DEFAULT ''")
+            self.conn.commit()
+        except Exception:
+            pass
+
+        # Migrate seen_urls: if old schema (url-only PK), recreate with (url, profile_id) PK
+        cols = {row[1] for row in self.conn.execute("PRAGMA table_info(seen_urls)").fetchall()}
+        if "profile_id" not in cols:
+            # Old table — drop all rows (n8n-era data, invalid) and recreate
+            self.conn.execute("DROP TABLE IF EXISTS seen_urls")
+            self.conn.executescript("""
+                CREATE TABLE seen_urls (
+                    url TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    search_id TEXT NOT NULL,
+                    discovered_at TEXT NOT NULL,
+                    PRIMARY KEY (url, profile_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_seen_urls_discovered ON seen_urls(discovered_at);
+            """)
+            self.conn.commit()
+            logger.info("Migrated seen_urls table: added profile_id, cleared legacy data")
+
+        # TTL cleanup on startup
+        cleaned = self.cleanup_old_seen_urls()
+        if cleaned > 0:
+            logger.info(f"Startup TTL cleanup: removed {cleaned} expired seen_urls entries")
 
     def create_job(self, urls: list[str], webhook_url: str) -> str:
         job_id = uuid.uuid4().hex[:8]
@@ -216,15 +257,16 @@ class Database:
     # --- Search methods ---
 
     def create_search(self, keywords: list[str], location: str, webhook_url: str,
-                      date_posted: str = "", job_type: str = "", experience_level: str = "",
-                      distance: str = "", max_pages: int = 5) -> str:
+                      profile_id: str = "", date_posted: str = "", job_type: str = "",
+                      experience_level: str = "", distance: str = "",
+                      max_pages: int = 5) -> str:
         search_id = uuid.uuid4().hex[:8]
         now = datetime.utcnow().isoformat()
         self.conn.execute(
-            """INSERT INTO searches (search_id, keywords_json, location, webhook_url,
+            """INSERT INTO searches (search_id, keywords_json, location, webhook_url, profile_id,
                date_posted, job_type, experience_level, distance, max_pages, total_keywords, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (search_id, json.dumps(keywords), location, webhook_url,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (search_id, json.dumps(keywords), location, webhook_url, profile_id,
              date_posted, job_type, experience_level, distance, max_pages, len(keywords), now)
         )
         self.conn.commit()
@@ -242,6 +284,7 @@ class Database:
             keywords=json.loads(row["keywords_json"]),
             location=row["location"],
             webhook_url=row["webhook_url"],
+            profile_id=row["profile_id"] if "profile_id" in row.keys() else "",
             date_posted=row["date_posted"],
             job_type=row["job_type"],
             experience_level=row["experience_level"],
@@ -288,17 +331,17 @@ class Database:
         )
         self.conn.commit()
 
-    def is_url_seen(self, url: str) -> bool:
+    def is_url_seen(self, url: str, profile_id: str) -> bool:
         row = self.conn.execute(
-            "SELECT 1 FROM seen_urls WHERE url = ?", (url,)
+            "SELECT 1 FROM seen_urls WHERE url = ? AND profile_id = ?", (url, profile_id)
         ).fetchone()
         return row is not None
 
-    def mark_url_seen(self, url: str, search_id: str):
+    def mark_url_seen(self, url: str, search_id: str, profile_id: str):
         now = datetime.utcnow().isoformat()
         self.conn.execute(
-            "INSERT OR IGNORE INTO seen_urls (url, search_id, discovered_at) VALUES (?, ?, ?)",
-            (url, search_id, now)
+            "INSERT OR IGNORE INTO seen_urls (url, profile_id, search_id, discovered_at) VALUES (?, ?, ?, ?)",
+            (url, profile_id, search_id, now)
         )
         self.conn.commit()
 

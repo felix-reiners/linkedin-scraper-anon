@@ -224,6 +224,7 @@ async def start_search(request: SearchRequest, background_tasks: BackgroundTasks
         keywords=keywords,
         location=request.location,
         webhook_url=request.webhook_url,
+        profile_id=request.profile_id,
         date_posted=request.date_posted,
         job_type=request.job_type,
         experience_level=request.experience_level,

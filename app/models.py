@@ -59,6 +59,7 @@ class SearchRequest(BaseModel):
     keywords: list[str]
     location: str
     webhook_url: str
+    profile_id: str = ""  # caller's profile ID for per-profile dedup
     date_posted: str = "r604800"  # r3600=1h, r86400=24h, r604800=7d, r2592000=30d
     job_type: str = "full-time"
     experience_level: str = "mid-senior,associate,director"
