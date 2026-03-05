@@ -77,7 +77,7 @@ class SearchWorker:
                 # Filter out already-seen URLs
                 new_urls = []
                 for r in results:
-                    if not self.db.is_url_seen(r.url):
+                    if not self.db.is_url_seen(r.url, search.profile_id):
                         new_urls.append(r.url)
                     urls_found += 1
 
@@ -106,7 +106,7 @@ class SearchWorker:
                         logger.error(f"Failed to scrape {url}: {e}")
 
                     # Mark as seen regardless of success (avoid re-scraping failures)
-                    self.db.mark_url_seen(url, search_id)
+                    self.db.mark_url_seen(url, search_id, search.profile_id)
 
                     # Update stats after each URL
                     self.db.update_search_stats(

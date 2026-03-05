@@ -73,7 +73,7 @@ async def test_search_worker_filters_seen_urls(mock_db, mock_scraper, mock_navig
     )
 
     # Pre-mark one URL as seen
-    mock_db.mark_url_seen("https://www.linkedin.com/jobs/view/111/", "prev_search")
+    mock_db.mark_url_seen("https://www.linkedin.com/jobs/view/111/", "prev_search", "")
 
     worker = SearchWorker(mock_db, mock_scraper, mock_navigator)
 
@@ -188,5 +188,5 @@ async def test_search_worker_marks_urls_seen(mock_db, mock_scraper, mock_navigat
         await worker.process_search(search_id)
 
     # Both URLs should now be marked as seen
-    assert mock_db.is_url_seen("https://www.linkedin.com/jobs/view/111/")
-    assert mock_db.is_url_seen("https://www.linkedin.com/jobs/view/222/")
+    assert mock_db.is_url_seen("https://www.linkedin.com/jobs/view/111/", "")
+    assert mock_db.is_url_seen("https://www.linkedin.com/jobs/view/222/", "")
