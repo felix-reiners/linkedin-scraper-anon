@@ -68,8 +68,63 @@ BLOCK_INDICATORS = [
 class LinkedInSearchNavigator:
     """Navigates LinkedIn's guest jobs API to find job URLs without authentication."""
 
+    CONSENT_BUTTON_SELECTORS = [
+        "button[action-type='ACCEPT']",
+        "button.artdeco-global-alert-action",
+        "button[data-tracking-control-name*='cookie']",
+        "button:has-text('Accept')",
+        "button:has-text('Akzeptieren')",
+        "button:has-text('Accept cookies')",
+        "button:has-text('Accept & Close')",
+    ]
+
     def __init__(self, browser: Browser):
         self.browser = browser
+        self._consent_context = None
+
+    async def _get_context(self) -> "BrowserContext":
+        """Get or create a browser context with cookie consent already accepted."""
+        if self._consent_context:
+            return self._consent_context
+
+        user_agent = random.choice(USER_AGENTS)
+        context = await self.browser.new_context(
+            user_agent=user_agent,
+            viewport={"width": random.randint(1280, 1920),
+                      "height": random.randint(800, 1080)},
+            locale="en-US",
+            timezone_id="Europe/Berlin",
+        )
+
+        # Visit LinkedIn homepage to trigger and accept cookie consent
+        page = await context.new_page()
+        try:
+            logger.info("Accepting cookie consent on LinkedIn...")
+            await page.goto("https://www.linkedin.com", wait_until="domcontentloaded", timeout=30000)
+
+            for selector in self.CONSENT_BUTTON_SELECTORS:
+                try:
+                    button = await page.wait_for_selector(selector, timeout=3000)
+                    if button:
+                        await button.click()
+                        logger.info(f"Cookie consent accepted via: {selector}")
+                        await page.wait_for_timeout(1000)
+                        break
+                except Exception:
+                    continue
+            else:
+                logger.warning("No cookie consent button found — continuing anyway")
+        finally:
+            await page.close()
+
+        self._consent_context = context
+        return context
+
+    async def close_context(self):
+        """Close the shared browser context. Call after a search completes."""
+        if self._consent_context:
+            await self._consent_context.close()
+            self._consent_context = None
 
     def build_search_url(self, keyword: str, location: str,
                          date_posted: str = "", job_type: str = "",
@@ -117,19 +172,13 @@ class LinkedInSearchNavigator:
         all_results: list[SearchResult] = []
         seen_urls: set[str] = set()
 
+        context = await self._get_context()
+
         for page_num in range(max_pages):
             start = page_num * 10
             url = self.build_search_url(keyword, location, date_posted, job_type,
                                         experience_level, distance, start=start)
 
-            user_agent = random.choice(USER_AGENTS)
-            context = await self.browser.new_context(
-                user_agent=user_agent,
-                viewport={"width": random.randint(1280, 1920),
-                          "height": random.randint(800, 1080)},
-                locale="en-US",
-                timezone_id="Europe/Berlin",
-            )
             page = await context.new_page()
             try:
                 logger.info(f"Searching: {keyword} in {location} (page {page_num + 1}/{max_pages})")
@@ -150,7 +199,7 @@ class LinkedInSearchNavigator:
                     break
 
             finally:
-                await context.close()
+                await page.close()
 
             # Delay between pages (shorter than keyword delay)
             if page_num < max_pages - 1 and results:
